@@ -1,0 +1,166 @@
+#include <bits/stdc++.h>
+using namespace std;
+using i64 = long long;
+
+struct ModP {
+    i64 P;
+    ModP(i64 p): P(p) {}
+    inline i64 norm(i64 a) const { a%=P; if(a<0) a+=P; return a; }
+    inline i64 add(i64 a, i64 b) const { a+=b; if(a>=P) a-=P; return a; }
+    inline i64 sub(i64 a, i64 b) const { a-=b; if(a<0) a+=P; return a; }
+    inline i64 mul(i64 a, i64 b) const { return (i64)((__int128)norm(a)*norm(b)%P); }
+    i64 powmod(i64 a, i64 e) const { i64 r=1%P; a=norm(a); while(e){ if(e&1) r=mul(r,a); a=mul(a,a); e>>=1; } return r; }
+    i64 inv(i64 a) const { return powmod(norm(a), P-2); }
+};
+
+struct Entry { i64 x; int base; string val; bool valid; i64 ymod; };
+
+int dval(char c){
+    if('0'<=c && c<='9') return c-'0';
+    if('a'<=c && c<='z') return 10+(c-'a');
+    if('A'<=c && c<='Z') return 10+(c-'A');
+    return -1;
+}
+
+i64 parseBaseMod(const string& s, int base, const ModP& M, bool& ok){
+    i64 v=0; ok=true;
+    for(char c: s){
+        int dv=dval(c);
+        if(dv<0 || dv>=base){ ok=false; return 0; }
+        v = M.add(M.mul(v, base%M.P), dv%M.P);
+    }
+    return v;
+}
+
+bool solve_poly_from_points(const vector<i64>& xs, const vector<i64>& ys, const ModP& M, vector<i64>& coeff){
+    int k = (int)xs.size();
+    vector<vector<i64>> a(k, vector<i64>(k+1,0));
+    for(int i=0;i<k;i++){
+        i64 pw=1%M.P;
+        for(int j=0;j<k;j++){ a[i][j]=pw; pw=M.mul(pw,xs[i]); }
+        a[i][k]=ys[i];
+    }
+    for(int col=0,row=0; col<k && row<k; ++col,++row){
+        int piv=row; while(piv<k && a[piv][col]==0) ++piv;
+        if(piv==k) return false;
+        swap(a[row], a[piv]);
+        i64 invp = M.inv(a[row][col]);
+        for(int j=col;j<=k;j++) a[row][j]=M.mul(a[row][j],invp);
+        for(int i=0;i<k;i++){
+            if(i==row) continue;
+            if(a[i][col]==0) continue;
+            i64 f=a[i][col];
+            for(int j=col;j<=k;j++) a[i][j]=M.sub(a[i][j], M.mul(f,a[row][j]));
+        }
+    }
+    coeff.assign(k,0);
+    for(int i=0;i<k;i++) coeff[i]=a[i][k];
+    return true;
+}
+
+i64 eval_poly_mod(const vector<i64>& a, i64 x, const ModP& M){
+    i64 y=0; for(int i=(int)a.size()-1;i>=0;--i) y = M.add( M.mul(y,x), a[i] );
+    return y;
+}
+
+int main(){
+    ios::sync_with_stdio(false);
+    cin.tie(nullptr);
+
+    int n,k;
+    if(!(cin>>n>>k)) return 0;
+    const ModP M(1000003);
+
+    vector<Entry> E(n);
+    for(int i=0;i<n;i++){
+        cin>>E[i].x>>E[i].base>>E[i].val;
+        bool ok=true;
+        E[i].ymod = parseBaseMod(E[i].val, E[i].base, M, ok);
+        E[i].valid = ok;
+        E[i].x = M.norm(E[i].x);
+    }
+
+    vector<int> idx_valid;
+    for(int i=0;i<n;i++) if(E[i].valid) idx_valid.push_back(i);
+    if((int)idx_valid.size() < k){
+        cout<<"Not enough valid points to determine polynomial\n";
+        return 0;
+    }
+
+    vector<i64> best_coeff;
+    int best_agree = -1;
+    vector<int> best_inlier_mask(n,0);
+
+    vector<int> pool = idx_valid;
+    int m = (int)pool.size();
+    vector<int> mask(m,0);
+    for(int i=0;i<k;i++) mask[i]=1;
+    sort(mask.begin(), mask.end(), greater<int>());
+
+    do{
+        vector<int> choose;
+        for(int i=0;i<m;i++) if(mask[i]) choose.push_back(pool[i]);
+        vector<i64> xs, ys;
+        xs.reserve(k); ys.reserve(k);
+        for(int j=0;j<k;j++){ xs.push_back(E[choose[j]].x); ys.push_back(E[choose[j]].ymod); }
+        vector<i64> coeff;
+        if(!solve_poly_from_points(xs, ys, M, coeff)) continue;
+        bool fits_subset=true;
+        for(int j=0;j<k;j++){
+            if(eval_poly_mod(coeff, xs[j], M)!=ys[j]){ fits_subset=false; break; }
+        }
+        if(!fits_subset) continue;
+        int agree=0;
+        vector<int> inmask(n,0);
+        for(int t=0;t<n;t++){
+            if(!E[t].valid){ inmask[t]=0; continue; }
+            i64 pred = eval_poly_mod(coeff, E[t].x, M);
+            if(pred==E[t].ymod){ inmask[t]=1; agree++; }
+        }
+        if(agree>best_agree){
+            best_agree=agree;
+            best_coeff=coeff;
+            best_inlier_mask=inmask;
+        }
+    }while(prev_permutation(mask.begin(), mask.end()));
+
+    if(best_coeff.empty()){
+        cout<<"No consistent polynomial found\n";
+        return 0;
+    }
+
+    cout<<"Degree: "<<(k-1)<<"\n";
+    cout<<"Coefficients a0..a"<<(k-1)<<" mod "<<M.P<<":\n";
+    for(int i=0;i<k;i++){
+        cout<<best_coeff[i]<<(i+1<k?' ':'\n');
+    }
+    cout<<"Constant c = a0 = "<<best_coeff[0]<<"\n";
+
+    cout<<"Inliers (x): ";
+    bool any=false;
+    for(int i=0;i<n;i++) if(best_inlier_mask[i]){ cout<<E[i].x<<" "; any=true; }
+    if(!any) cout<<"(none)";
+    cout<<"\n";
+
+    cout<<"Outliers (x): ";
+    any=false;
+    for(int i=0;i<n;i++) if(!best_inlier_mask[i]){ cout<<E[i].x<<" "; any=true; }
+    if(!any) cout<<"(none)";
+    cout<<"\n";
+
+    cout<<"Check all points:\n";
+    for(int i=0;i<n;i++){
+        if(!E[i].valid){
+            cout<<"x="<<E[i].x<<" OUTLIER (invalid digits for base)\n";
+            continue;
+        }
+        i64 pred = eval_poly_mod(best_coeff, E[i].x, M);
+        if(pred==E[i].ymod){
+            cout<<"x="<<E[i].x<<" OK\n";
+        }else{
+            cout<<"x="<<E[i].x<<" OUTLIER given="<<E[i].ymod<<" expected="<<pred<<"\n";
+        }
+    }
+
+    return 0;
+}
